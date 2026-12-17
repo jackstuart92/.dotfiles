@@ -3,7 +3,18 @@
 # Run from your own Administrator account: ./runner.sh   (undo: ./runner.sh remove)
 #
 # It creates a Standard user, installs the tools with your Homebrew, registers
-# the runner and starts it at boot. Nobody has to log in as that user.
+# the runner and starts it as that user. Nobody has to log in as that user.
+#
+# The runner is a LaunchAgent in a Background session, not a LaunchDaemon.
+# A daemon has no user session, and there code signing fails: `security` sees
+# only the System keychain and `codesign` stops with errSecInternalComponent
+# (found setting up iOS builds). A Background-session agent runs as the user
+# without a login and can use that user's keychain.
+#
+#   ./runner.sh            set up
+#   ./runner.sh service    rewrite and restart the service only (moves a runner
+#                          set up as a daemon to the agent, without re-registering)
+#   ./runner.sh remove     undo
 #
 # PRIVATE REPOSITORIES ONLY: a pull request from a fork of a public repository
 # can run code on a self-hosted runner.
@@ -14,8 +25,11 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 RUNNER_USER=runner
 RUNNER_HOME="/Users/$RUNNER_USER"
 RUNNER_DIR="$RUNNER_HOME/actions-runner"
-SERVICE=local.github-runner
-PLIST="/Library/LaunchDaemons/$SERVICE.plist"
+SERVICE=local.github-runner.agent
+PLIST="/Library/LaunchAgents/$SERVICE.plist"
+# What earlier versions of this script installed.
+LEGACY_SERVICE=local.github-runner
+LEGACY_PLIST="/Library/LaunchDaemons/$LEGACY_SERVICE.plist"
 
 die() {
     echo "❌ $1" >&2
@@ -100,7 +114,13 @@ download_runner() {
     rm -rf "$tmp"
 }
 
-# A LaunchDaemon starts at boot and runs as the runner user without a login.
+# A LaunchAgent limited to the Background session type, so it runs as the
+# runner user with no login and no desktop. There is no UserName: an agent
+# runs as the user whose domain it is bootstrapped into.
+#
+# launchd loads a plist in /Library/LaunchAgents into every user's Background
+# session, root's included, so the command exits unless it is the runner user.
+# KeepAlive only restarts after a failure, so that clean exit stays stopped.
 service_plist() {
     cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -108,21 +128,75 @@ service_plist() {
 <plist version="1.0">
 <dict>
     <key>Label</key><string>$SERVICE</string>
-    <key>UserName</key><string>$RUNNER_USER</string>
+    <key>LimitLoadToSessionType</key><string>Background</string>
     <key>WorkingDirectory</key><string>$RUNNER_DIR</string>
-    <key>ProgramArguments</key><array><string>$RUNNER_DIR/runsvc.sh</string></array>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>[ "\$(id -un)" = "$RUNNER_USER" ] || exit 0; exec "\$0"</string>
+        <string>$RUNNER_DIR/runsvc.sh</string>
+    </array>
     <key>EnvironmentVariables</key>
     <dict>
         <key>HOME</key><string>$RUNNER_HOME</string>
         <key>LANG</key><string>en_US.UTF-8</string>
     </dict>
     <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
+    <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
     <key>StandardOutPath</key><string>$RUNNER_HOME/runner.log</string>
     <key>StandardErrorPath</key><string>$RUNNER_HOME/runner.log</string>
 </dict>
 </plist>
 PLIST
+}
+
+# The launchd domain of the runner user's Background session.
+runner_domain() {
+    echo "user/$(id -u "$RUNNER_USER")"
+}
+
+# Stops the daemon that earlier versions installed, if it is there.
+retire_legacy_daemon() {
+    if [ -f "$LEGACY_PLIST" ]; then
+        sudo launchctl bootout "system/$LEGACY_SERVICE" 2>/dev/null || true
+        sudo rm -f "$LEGACY_PLIST"
+        echo "Removed the old LaunchDaemon ($LEGACY_SERVICE)."
+    fi
+}
+
+# Writes the agent's plist and starts it, replacing one that is running.
+install_service() {
+    retire_legacy_daemon
+    sudo launchctl bootout "$(runner_domain)/$SERVICE" 2>/dev/null || true
+    sudo launchctl bootout "user/0/$SERVICE" 2>/dev/null || true
+    service_plist | sudo tee "$PLIST" >/dev/null
+    sudo chown root:wheel "$PLIST"
+    sudo chmod 644 "$PLIST"
+
+    # bootout returns before the old instance has gone, and bootstrap fails
+    # with "Input/output error" until it has. Retry for a few seconds.
+    local attempts=10
+    while [ "$attempts" -gt 0 ]; do
+        attempts=$((attempts - 1))
+        if sudo launchctl bootstrap "$(runner_domain)" "$PLIST" 2>/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    # Still failing: run it once more so the real error is shown.
+    sudo launchctl bootstrap "$(runner_domain)" "$PLIST"
+}
+
+# Re-installs the service for a runner that is already registered.
+service() {
+    RUNNER_PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    id "$RUNNER_USER" >/dev/null 2>&1 || die "There is no '$RUNNER_USER' user. Run ./runner.sh first."
+    sudo -v
+    as_runner test -f "$RUNNER_DIR/runsvc.sh" \
+        || die "No runner is installed in $RUNNER_DIR. Run ./runner.sh first."
+    install_service
+    echo "✅ Service restarted as a LaunchAgent. Check the runner is online under the repository's Settings → Actions → Runners."
 }
 
 setup() {
@@ -158,10 +232,7 @@ setup() {
     runner_config --url "https://github.com/$repo" --unattended "$@"
 
     as_runner cp "$RUNNER_DIR/bin/runsvc.sh" "$RUNNER_DIR/runsvc.sh"
-    service_plist | sudo tee "$PLIST" >/dev/null
-    sudo chown root:wheel "$PLIST"
-    sudo chmod 644 "$PLIST"
-    sudo launchctl bootstrap system "$PLIST"
+    install_service
 
     if confirm "Stop this Mac sleeping? Jobs can't run while it sleeps."; then
         sudo pmset -a sleep 0 disksleep 0
@@ -175,8 +246,10 @@ remove() {
     id "$RUNNER_USER" >/dev/null 2>&1 || die "There is no '$RUNNER_USER' user."
     sudo -v
 
-    sudo launchctl bootout "system/$SERVICE" 2>/dev/null || true
+    sudo launchctl bootout "$(runner_domain)/$SERVICE" 2>/dev/null || true
+    sudo launchctl bootout "user/0/$SERVICE" 2>/dev/null || true
     sudo rm -f "$PLIST"
+    retire_legacy_daemon
 
     if as_runner test -f "$RUNNER_DIR/.runner"; then
         echo "Get a removal token: repository → Settings → Actions → Runners → your runner → Remove"
@@ -199,8 +272,9 @@ main() {
 
     case "${1:-}" in
         "") setup ;;
+        service) service ;;
         remove) remove ;;
-        *) die "Usage: ./runner.sh [remove]" ;;
+        *) die "Usage: ./runner.sh [service|remove]" ;;
     esac
 }
 

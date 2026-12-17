@@ -98,22 +98,31 @@ These steps should be run from your terminal on macOS or inside your Ubuntu envi
 
 ## 🏃 GitHub Actions runner (optional, macOS only)
 
-`runner.sh` sets a Mac up as a self-hosted GitHub Actions runner. It installs the tools in `runner/Brewfile`, downloads GitHub's runner, registers it and runs it as a service.
+`runner.sh` runs a self-hosted GitHub Actions runner on your Mac under its own user. Run it from your own Administrator account. It:
+
+*   creates a Standard user called `runner`, which nobody logs in to
+*   installs the tools in `runner/Brewfile` with your Homebrew, which the runner can use but not change
+*   makes your home folder readable only by you (`chmod 700`)
+*   downloads and registers GitHub's runner, and starts it at boot as that user
 
 ⚠️ **Private repositories only.** A pull request from a fork of a public repository can run code on a self-hosted runner. The script refuses public repositories, but it only checks at setup. Remove the runner before making a repository public. This dotfiles repo is public, so never register a runner to it.
 
-**Before running it:**
+Jobs can still use the network, reach services running on your Mac and read anything shared with all users. Only run workflows you trust.
 
-1. Create a separate macOS Administrator user (e.g. `runner`) and log in as that user. Jobs can read anything this user can. Don't run `configure.sh` or `stow.sh` there.
-2. For unattended restarts, turn on automatic login for that user (System Settings → Users & Groups). FileVault disables automatic login, so with it on, someone has to log in after each restart.
-3. For iOS or macOS builds, install Xcode, then run `sudo xcodebuild -license accept` and `sudo xcode-select -s /Applications/Xcode.app`. If Xcode is present at setup, the runner also gets the `xcode` label.
-
-**Run it** (have the token page open: repository → Settings → Actions → Runners → New self-hosted runner):
+**Run it:**
 
 ```bash
-git clone <your-repository-url> ~/.dotfiles
-~/.dotfiles/runner.sh
+./runner.sh           # set up
+./runner.sh remove    # unregister, stop and optionally delete the user
 ```
+
+**Finding the token:** open `https://github.com/OWNER/REPO/settings/actions/runners/new` (repository → Settings → Actions → Runners → New self-hosted runner). The page has no separate token field. It's in the **Configure** block:
+
+```
+./config.sh --url https://github.com/OWNER/REPO --token <THIS VALUE>
+```
+
+Copy only the value after `--token` and paste it when the script asks. Don't run any of the commands on that page. The token expires after an hour, so reload the page if it's old.
 
 Then change `runs-on` in the workflow:
 
@@ -126,10 +135,10 @@ runs-on: [self-hosted, macOS]
 *   Nothing is cleaned between jobs. Files, caches and installed tools carry over.
 *   `container:` and `services:` don't work on macOS runners.
 *   One runner takes one job at a time.
-*   The runner goes offline if the Mac sleeps or the user logs out.
+*   The runner goes offline while the Mac sleeps. After a restart with FileVault on, someone has to unlock the disk.
+*   Jobs have no desktop session, so iOS Simulator UI tests and keychain code signing may not work.
 *   The runner updates itself. Homebrew doesn't, so run `brew update && brew upgrade` between jobs now and then.
-*   After adding a tool, refresh the runner's `PATH`: `cd ~/actions-runner && echo "$PATH" > .path && ./svc.sh stop && ./svc.sh start`
-*   To remove it: `cd ~/actions-runner && ./svc.sh stop && ./svc.sh uninstall && ./config.sh remove` (asks for a removal token from the same settings page).
+*   To read the logs: `sudo cat /Users/runner/runner.log`
 
 ## 📂 Repository Structure
 

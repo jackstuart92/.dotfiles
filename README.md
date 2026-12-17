@@ -96,6 +96,50 @@ These steps should be run from your terminal on macOS or inside your Ubuntu envi
     ./sync.sh
     ```
 
+## 🏃 GitHub Actions runner (optional, macOS only)
+
+`runner.sh` runs a self-hosted GitHub Actions runner on your Mac under its own user. Run it from your own Administrator account. It:
+
+*   creates a Standard user called `runner`, which nobody logs in to
+*   installs the tools in `runner/Brewfile` with your Homebrew, which the runner can use but not change
+*   makes your home folder readable only by you (`chmod 700`)
+*   downloads and registers GitHub's runner, and starts it at boot as that user
+
+⚠️ **Private repositories only.** A pull request from a fork of a public repository can run code on a self-hosted runner. The script refuses public repositories, but it only checks at setup. Remove the runner before making a repository public. This dotfiles repo is public, so never register a runner to it.
+
+Jobs can still use the network, reach services running on your Mac and read anything shared with all users. Only run workflows you trust.
+
+**Run it:**
+
+```bash
+./runner.sh           # set up
+./runner.sh remove    # unregister, stop and optionally delete the user
+```
+
+**Finding the token:** open `https://github.com/OWNER/REPO/settings/actions/runners/new` (repository → Settings → Actions → Runners → New self-hosted runner). The page has no separate token field. It's in the **Configure** block:
+
+```
+./config.sh --url https://github.com/OWNER/REPO --token <THIS VALUE>
+```
+
+Copy only the value after `--token` and paste it when the script asks. Don't run any of the commands on that page. The token expires after an hour, so reload the page if it's old.
+
+Then change `runs-on` in the workflow:
+
+```yaml
+runs-on: [self-hosted, macOS]
+```
+
+**Good to know:**
+
+*   Nothing is cleaned between jobs. Files, caches and installed tools carry over.
+*   `container:` and `services:` don't work on macOS runners.
+*   One runner takes one job at a time.
+*   The runner goes offline while the Mac sleeps. After a restart with FileVault on, someone has to unlock the disk.
+*   Jobs have no desktop session, so iOS Simulator UI tests and keychain code signing may not work.
+*   The runner updates itself. Homebrew doesn't, so run `brew update && brew upgrade` between jobs now and then.
+*   To read the logs: `sudo cat /Users/runner/runner.log`
+
 ## 📂 Repository Structure
 
 *   `install.ps1`: (Windows only) Installs WSL, Ubuntu, and VS Code.
@@ -104,6 +148,7 @@ These steps should be run from your terminal on macOS or inside your Ubuntu envi
 *   `stow.sh`: Symlinks the dotfiles using `stow`.
 *   `sync.sh`: Sets up a cron job to sync the repository.
 *   `macos-defaults.sh`: (macOS only, opt-in) Applies Finder/Dock/keyboard tweaks.
+*   `runner.sh`, `runner/`: (macOS only, opt-in) Self-hosted GitHub Actions runner.
 *   `git/`: Contains `.gitconfig`, `.gitignore_global`, and templates.
 *   `zsh/`: Contains `.zshrc`.
 *   `shell/`: Contains `.bashrc`, `.bash_profile`, and `.env.template`.

@@ -1,0 +1,28 @@
+# Tools for a self-hosted GitHub Actions runner. Installed by ../runner.sh.
+
+# Core CLI tools that workflow scripts usually assume
+brew "git"
+brew "gh"
+brew "jq"
+brew "yq"
+brew "wget"
+brew "ripgrep"
+brew "fd"
+
+# Languages
+brew "go"
+brew "uv"     # Python
+brew "mise"   # Node and Java versions, per project
+
+# Quality gates
+brew "pre-commit"
+brew "gitleaks"
+brew "shellcheck"
+brew "markdownlint-cli2"
+
+# Optional, if builds need them
+# brew "dotnet"
+# brew "tenv"     # Terraform / OpenTofu versions
+# brew "trivy"
+# brew "colima"   # Docker without Docker Desktop
+# brew "docker"

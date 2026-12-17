@@ -11,3 +11,20 @@ pip/.pip/pip.conf
 # Temporary files
 *.bak
 *.swp
+
+# Env files (env.template is not matched, so it stays tracked)
+.env
+.env.*
+
+# Credentials and keys
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
+.netrc
+
+# Machine-specific or temporary files that can hold secrets
+git/.gitconfig.work
+docker/.docker/config.json.tmp
+.claude/settings.local.json

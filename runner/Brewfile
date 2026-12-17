@@ -13,6 +13,7 @@ brew "fd"
 brew "go"
 brew "uv"     # Python
 brew "mise"   # Node and Java versions, per project
+brew "ruby"   # fastlane and bundler, for iOS builds
 
 # Quality gates
 brew "pre-commit"

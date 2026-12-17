@@ -103,7 +103,7 @@ These steps should be run from your terminal on macOS or inside your Ubuntu envi
 *   creates a Standard user called `runner`, which nobody logs in to
 *   installs the tools in `runner/Brewfile` with your Homebrew, which the runner can use but not change
 *   makes your home folder readable only by you (`chmod 700`)
-*   downloads and registers GitHub's runner, and starts it at boot as that user
+*   downloads and registers GitHub's runner, and starts it as that user in a Background session (a LaunchAgent, not a system daemon, so code signing can use the user's keychain)
 
 ⚠️ **Private repositories only.** A pull request from a fork of a public repository can run code on a self-hosted runner. The script refuses public repositories, but it only checks at setup. Remove the runner before making a repository public. This dotfiles repo is public, so never register a runner to it.
 
@@ -113,6 +113,7 @@ Jobs can still use the network, reach services running on your Mac and read anyt
 
 ```bash
 ./runner.sh           # set up
+./runner.sh service   # rewrite and restart the service only, for a runner set up as a daemon by an older version
 ./runner.sh remove    # unregister, stop and optionally delete the user
 ```
 
@@ -136,7 +137,7 @@ runs-on: [self-hosted, macOS]
 *   `container:` and `services:` don't work on macOS runners.
 *   One runner takes one job at a time.
 *   The runner goes offline while the Mac sleeps. After a restart with FileVault on, someone has to unlock the disk.
-*   Jobs have no desktop session, so iOS Simulator UI tests and keychain code signing may not work.
+*   Jobs have no desktop, so iOS Simulator UI tests may not work. Code signing needs the Background session this script sets up. Run as a system daemon, `codesign` fails with `errSecInternalComponent` and `security` only sees the System keychain. A step running `launchctl managername` prints `System` for a daemon.
 *   The runner updates itself. Homebrew doesn't, so run `brew update && brew upgrade` between jobs now and then.
 *   To read the logs: `sudo cat /Users/runner/runner.log`
 

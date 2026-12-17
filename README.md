@@ -96,6 +96,41 @@ These steps should be run from your terminal on macOS or inside your Ubuntu envi
     ./sync.sh
     ```
 
+## 🏃 GitHub Actions runner (optional, macOS only)
+
+`runner.sh` sets a Mac up as a self-hosted GitHub Actions runner. It installs the tools in `runner/Brewfile`, downloads GitHub's runner, registers it and runs it as a service.
+
+⚠️ **Private repositories only.** A pull request from a fork of a public repository can run code on a self-hosted runner. The script refuses public repositories, but it only checks at setup. Remove the runner before making a repository public. This dotfiles repo is public, so never register a runner to it.
+
+**Before running it:**
+
+1. Create a separate macOS Administrator user (e.g. `runner`) and log in as that user. Jobs can read anything this user can. Don't run `configure.sh` or `stow.sh` there.
+2. For unattended restarts, turn on automatic login for that user (System Settings → Users & Groups). FileVault disables automatic login, so with it on, someone has to log in after each restart.
+3. For iOS or macOS builds, install Xcode, then run `sudo xcodebuild -license accept` and `sudo xcode-select -s /Applications/Xcode.app`. If Xcode is present at setup, the runner also gets the `xcode` label.
+
+**Run it** (have the token page open: repository → Settings → Actions → Runners → New self-hosted runner):
+
+```bash
+git clone <your-repository-url> ~/.dotfiles
+~/.dotfiles/runner.sh
+```
+
+Then change `runs-on` in the workflow:
+
+```yaml
+runs-on: [self-hosted, macOS]
+```
+
+**Good to know:**
+
+*   Nothing is cleaned between jobs. Files, caches and installed tools carry over.
+*   `container:` and `services:` don't work on macOS runners.
+*   One runner takes one job at a time.
+*   The runner goes offline if the Mac sleeps or the user logs out.
+*   The runner updates itself. Homebrew doesn't, so run `brew update && brew upgrade` between jobs now and then.
+*   After adding a tool, refresh the runner's `PATH`: `cd ~/actions-runner && echo "$PATH" > .path && ./svc.sh stop && ./svc.sh start`
+*   To remove it: `cd ~/actions-runner && ./svc.sh stop && ./svc.sh uninstall && ./config.sh remove` (asks for a removal token from the same settings page).
+
 ## 📂 Repository Structure
 
 *   `install.ps1`: (Windows only) Installs WSL, Ubuntu, and VS Code.
@@ -104,6 +139,7 @@ These steps should be run from your terminal on macOS or inside your Ubuntu envi
 *   `stow.sh`: Symlinks the dotfiles using `stow`.
 *   `sync.sh`: Sets up a cron job to sync the repository.
 *   `macos-defaults.sh`: (macOS only, opt-in) Applies Finder/Dock/keyboard tweaks.
+*   `runner.sh`, `runner/`: (macOS only, opt-in) Self-hosted GitHub Actions runner.
 *   `git/`: Contains `.gitconfig`, `.gitignore_global`, and templates.
 *   `zsh/`: Contains `.zshrc`.
 *   `shell/`: Contains `.bashrc`, `.bash_profile`, and `.env.template`.
